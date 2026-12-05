@@ -22,5 +22,5 @@ const CONFIG = {
     },
 
     // Claude model for explanations
-    claudeModel: 'claude-sonnet-4-5-20250929'
+    claudeModel: 'claude-haiku-5-5'
 };

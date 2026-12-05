@@ -69,6 +69,23 @@ For AI-powered move explanations, you'll need an Anthropic API key:
 
 You can skip this step and use all other features without an API key.
 
+### Google Sign-In with a Shared API Key (Optional)
+
+Instead of entering an API key, allow-listed Google accounts can sign in and use a key stored server-side in a Supabase Edge Function (`supabase/functions/explain`). The key never reaches the browser.
+
+1. **Google OAuth client:** In Google Cloud Console > APIs & Services > Credentials, create an OAuth client ID (Web application). Add `https://<project-ref>.supabase.co/auth/v1/callback` as an authorized redirect URI.
+2. **Enable the provider:** In Supabase > Authentication > Providers > Google, enable it and paste the client ID and secret.
+3. **Redirect URLs:** In Supabase > Authentication > URL Configuration, add the URL(s) you serve the app from (e.g. `http://localhost:8000/**` and your deployed URL).
+4. **Deploy the function and set its secrets** (requires the [Supabase CLI](https://supabase.com/docs/guides/cli)):
+   ```bash
+   supabase link --project-ref <project-ref>
+   supabase secrets set ANTHROPIC_API_KEY=sk-ant-... ALLOWED_EMAILS=you@example.com
+   supabase functions deploy explain --no-verify-jwt
+   ```
+   (`--no-verify-jwt` lets CORS preflight through; the function verifies the session and allow-list itself.)
+
+Signed-in accounts not on `ALLOWED_EMAILS` get a 403 and fall back to a locally entered API key.
+
 ### Supabase Caching (Optional)
 
 To cache move explanations and engine analysis across sessions, you can set up Supabase:

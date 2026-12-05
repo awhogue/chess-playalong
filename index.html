@@ -118,6 +118,11 @@
         
         #board {
             width: 480px;
+            /* Let piece drags work on touch devices instead of scrolling the page */
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
             border: 2px solid var(--border-color);
             border-radius: 4px;
             overflow: hidden;
@@ -656,6 +661,7 @@
         <header class="header">
             <div class="logo">Chess<span>Playalong</span></div>
             <div class="controls">
+                <button class="btn" id="authBtn" style="display: none;">Sign in with Google</button>
                 <button class="btn" id="undoBtn">← Undo</button>
                 <button class="btn" id="flipBtn">Flip Board</button>
                 <button class="btn btn-primary" id="newGameBtn">New Game</button>
@@ -732,6 +738,7 @@
         <div class="modal">
             <h2>Claude API Key</h2>
             <p>Enter your Anthropic API key to enable AI-powered move explanations. Your key is stored locally and never sent anywhere except Anthropic's API.</p>
+            <p><button class="btn" id="modalSignInBtn" style="display: none;">Sign in with Google instead</button></p>
             <input type="password" id="apiKeyInput" placeholder="sk-ant-...">
             <div class="modal-buttons">
                 <button class="btn" id="skipApiKey">Skip for now</button>

@@ -1,1 +1,4 @@
 .*api_key
+
+# Supabase CLI local state
+supabase/.temp/

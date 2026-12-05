@@ -8,11 +8,22 @@ let stockfish = null;
 let currentAnalysis = [];
 let apiKey = localStorage.getItem('anthropic_api_key') || (typeof CONFIG !== 'undefined' ? CONFIG.anthropicApiKey : '') || '';
 let analysisTimeout = null;
+let authSession = null; // Supabase auth session (Google sign-in)
+
+const ANTHROPIC_SDK_URL = 'https://esm.sh/@anthropic-ai/sdk@1.17.0';
+const DEFAULT_CLAUDE_MODEL = 'claude-haiku-5-5';
+
+// Explanations are available via a personal API key or a signed-in account
+// (whose requests go through the Supabase `explain` function).
+function hasClaudeAccess() {
+    return Boolean(apiKey || authSession);
+}
 
 // ============================================
 // Supabase Configuration
 // ============================================
-let supabaseClient = null;
+let supabaseClient = null;      // set only when the cache tables are reachable
+let supabaseAuthClient = null;  // set whenever Supabase is configured (used for auth + functions)
 
 async function initSupabase() {
     // Try config file first, then localStorage
@@ -21,6 +32,8 @@ async function initSupabase() {
 
     if (url && anonKey && window.supabase) {
         const client = window.supabase.createClient(url, anonKey);
+        supabaseAuthClient = client;
+        await initAuth();
 
         // Health check: probe with a timeout to verify connectivity
         try {
@@ -187,8 +200,8 @@ async function init() {
         }
     }
 
-    // Show API key modal if no key stored
-    if (!apiKey) {
+    // Show API key modal if no key stored and not signed in
+    if (!hasClaudeAccess()) {
         document.getElementById('apiKeyModal').classList.add('active');
     }
 
@@ -208,6 +221,12 @@ function initBoard() {
 
     board = Chessboard('board', config);
 
+    // Mobile: stop touches that start on the board from scrolling the page,
+    // so dragging a piece moves it instead. (CSS touch-action covers most
+    // browsers; this non-passive listener covers the rest.)
+    const boardEl = document.getElementById('board');
+    boardEl.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
     // Bind buttons
     document.getElementById('newGameBtn').addEventListener('click', newGame);
     document.getElementById('undoBtn').addEventListener('click', undoMove);
@@ -217,6 +236,9 @@ function initBoard() {
         document.getElementById('apiKeyModal').classList.remove('active');
     });
     document.getElementById('explainBtn').addEventListener('click', fetchExplanations);
+    document.getElementById('authBtn').addEventListener('click', toggleSignIn);
+    document.getElementById('modalSignInBtn').addEventListener('click', signInWithGoogle);
+    updateAuthUi();
     document.getElementById('copyFenBtn').addEventListener('click', copyFen);
     document.getElementById('setFenBtn').addEventListener('click', setFenFromInput);
     document.getElementById('fenInput').addEventListener('keypress', (e) => {
@@ -535,7 +557,7 @@ function finalizeAnalysis() {
 
     // Auto-explain if checkbox is checked
     const autoExplain = document.getElementById('autoExplainCheckbox').checked;
-    if (autoExplain && apiKey && currentAnalysis.length > 0) {
+    if (autoExplain && hasClaudeAccess() && currentAnalysis.length > 0) {
         fetchExplanations();
     }
 }
@@ -593,8 +615,8 @@ function updateAnalysisDisplay() {
 
     const autoExplain = document.getElementById('autoExplainCheckbox').checked;
     let defaultExplanation;
-    if (!apiKey) {
-        defaultExplanation = 'Add API key for explanations';
+    if (!hasClaudeAccess()) {
+        defaultExplanation = 'Sign in or add API key for explanations';
     } else if (autoExplain) {
         defaultExplanation = 'Waiting for Stockfish...';
     } else {
@@ -719,7 +741,7 @@ function clearPreview() {
 // Claude Explanations
 // ============================================
 async function fetchExplanations() {
-    if (!apiKey) {
+    if (!hasClaudeAccess()) {
         document.getElementById('apiKeyModal').classList.add('active');
         return;
     }
@@ -790,28 +812,7 @@ MOVE: explanation
 Be concise and insightful, like a strong club player explaining to an improving student.`;
 
     try {
-        const model = (typeof CONFIG !== 'undefined' && CONFIG.claudeModel) || 'claude-sonnet-4-5-20250929';
-        const response = await fetch('https://api.anthropic.com/v1/messages', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-api-key': apiKey,
-                'anthropic-version': '2023-06-01',
-                'anthropic-dangerous-direct-browser-access': 'true'
-            },
-            body: JSON.stringify({
-                model: model,
-                max_tokens: 1024,
-                messages: [{ role: 'user', content: prompt }]
-            })
-        });
-
-        if (!response.ok) {
-            throw new Error(`API error: ${response.status}`);
-        }
-
-        const data = await response.json();
-        const text = data.content[0].text;
+        const text = await callClaude(prompt);
 
         // Parse explanations
         const newExplanations = parseExplanations(text);
@@ -868,6 +869,98 @@ function parseExplanations(text) {
     }
 
     return explanations;
+}
+
+// Send a prompt to Claude and return the response text.
+// Signed-in users go through the Supabase `explain` function (server-held key);
+// otherwise the user's own API key is used directly from the browser.
+async function callClaude(prompt) {
+    if (authSession && supabaseAuthClient) {
+        const { data, error } = await supabaseAuthClient.functions.invoke('explain', {
+            body: { prompt }
+        });
+        if (!error) return data.text;
+
+        const status = error.context?.status;
+        if (status === 403) {
+            console.warn('Signed-in account is not authorized for the shared API key');
+            if (!apiKey) throw new Error('Account not authorized - add your own API key');
+        } else {
+            throw error;
+        }
+    }
+
+    const { default: Anthropic } = await import(ANTHROPIC_SDK_URL);
+    const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+    const model = (typeof CONFIG !== 'undefined' && CONFIG.claudeModel) || DEFAULT_CLAUDE_MODEL;
+    const response = await client.messages.create({
+        model,
+        max_tokens: 4000,
+        output_config: { effort: 'low' },
+        messages: [{ role: 'user', content: prompt }]
+    });
+    if (response.stop_reason === 'refusal') {
+        throw new Error('Request declined by model');
+    }
+    // Responses can include thinking blocks; only keep the text.
+    return response.content
+        .filter(block => block.type === 'text')
+        .map(block => block.text)
+        .join('\n');
+}
+
+// ============================================
+// Google sign-in (Supabase Auth)
+// ============================================
+async function initAuth() {
+    const { data } = await supabaseAuthClient.auth.getSession();
+    authSession = data.session;
+
+    supabaseAuthClient.auth.onAuthStateChange((_event, session) => {
+        const wasSignedIn = Boolean(authSession);
+        authSession = session;
+        updateAuthUi();
+        if (session && !wasSignedIn) {
+            document.getElementById('apiKeyModal').classList.remove('active');
+            if (currentAnalysis.length > 0) fetchExplanations();
+        }
+    });
+}
+
+async function signInWithGoogle() {
+    if (!supabaseAuthClient) {
+        alert('Sign-in requires Supabase to be configured in config.js');
+        return;
+    }
+    const redirectTo = window.location.origin + window.location.pathname + window.location.search;
+    const { error } = await supabaseAuthClient.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo }
+    });
+    if (error) console.error('Google sign-in failed:', error.message);
+}
+
+async function toggleSignIn() {
+    if (authSession) {
+        await supabaseAuthClient.auth.signOut();
+    } else {
+        await signInWithGoogle();
+    }
+}
+
+function updateAuthUi() {
+    const btn = document.getElementById('authBtn');
+    if (!btn) return;
+    btn.style.display = supabaseAuthClient ? '' : 'none';
+    if (authSession) {
+        btn.textContent = 'Sign out';
+        btn.title = `Signed in as ${authSession.user?.email || 'unknown'}`;
+    } else {
+        btn.textContent = 'Sign in with Google';
+        btn.title = '';
+    }
+    const modalBtn = document.getElementById('modalSignInBtn');
+    if (modalBtn) modalBtn.style.display = supabaseAuthClient ? '' : 'none';
 }
 
 // ============================================
