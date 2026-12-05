@@ -630,8 +630,19 @@
         /* Responsive */
         @media (max-width: 1000px) {
             .app-container {
-                grid-template-columns: 1fr;
+                /* minmax(0, 1fr) keeps wide content from stretching the column past the screen */
+                grid-template-columns: minmax(0, 1fr);
                 padding: 16px;
+            }
+
+            .header {
+                flex-wrap: wrap;
+                gap: 12px;
+            }
+
+            .controls {
+                flex-wrap: wrap;
+                gap: 8px;
             }
 
             #board {
@@ -653,6 +664,13 @@
             .board-section { order: 1; }
             .analysis-section { order: 2; }
             .below-board { order: 3; }
+        }
+
+        @media (max-width: 600px) {
+            .controls .btn {
+                padding: 8px 12px;
+                font-size: 12px;
+            }
         }
     </style>
 </head>
